@@ -1,0 +1,56 @@
+CENTRAL DE NOTAS CAMURÇA — WORKER 1.2.0
+
+O QUE ESTA VERSÃO FAZ
+- Consulta a fila NFEmail somente para Loja 1.
+- O teste solicita limit=1.
+- Baixa DANFe (PDF) e XML pela chave de acesso.
+- Extrai os sete campos exclusivamente do texto do PDF.
+- Usa o CNPJ do destinatário lido no PDF para confirmar Loja 1.
+- Grava em D1 somente se os campos obrigatórios forem reconhecidos e o CNPJ coincidir.
+- Evita gravar uma nota incompleta.
+- Não executa OCR. Se o PDF for escaneado/imagem sem camada de texto, retorna OCR_NECESSARIO.
+
+IMPORTANTE SOBRE O DEPLOY
+Este Worker importa a biblioteca npm "unpdf". Portanto, NÃO basta colar apenas worker.js no editor simples do Cloudflare.
+É necessário publicar pelo fluxo de build com npm/Wrangler, usando package.json e wrangler.jsonc deste pacote.
+O binding DB_NOTAS e os três Secrets existentes devem permanecer configurados:
+- ADMIN_TOKEN
+- NFEMAIL_API_KEY_LOJA1
+- NFEMAIL_CNPJ_LOJA1
+
+As lojas 2 a 5 continuam fora desta versão.
+Não foi configurado R2; portanto, este Worker baixa PDF/XML em memória para o processamento, mas não arquiva os arquivos.
+
+ROTAS
+GET /                         público, confirma versão
+GET /api/health               privado, exige X-Admin-Token
+GET /api/teste-nfemail?limit=1 privado, exige X-Admin-Token; consulta uma nota da fila
+GET /api/notas?limit=50       privado, exige X-Admin-Token
+
+ATENÇÃO: /api/teste-nfemail chama GET api/NFeRecebidas?limit=1.
+A documentação da NFEmail informa que essa fila retorna notas ainda não consultadas pela API e que as notas consultadas não retornam novamente pela fila normal.
+Assim, a chamada pode consumir uma nota. Só execute uma vez para o primeiro teste.
+
+TESTE DEPOIS DO DEPLOY
+PowerShell (não coloque o token diretamente neste arquivo; digite-o quando solicitado):
+
+$base = "https://central-notas-camurca.escritoriocamurcafabricio.workers.dev"
+$token = Read-Host "Cole o ADMIN_TOKEN"
+$headers = @{ "X-Admin-Token" = $token }
+Invoke-RestMethod -Method Get -Uri "$base/api/health" -Headers $headers
+Invoke-RestMethod -Method Get -Uri "$base/api/teste-nfemail?limit=1" -Headers $headers
+
+Depois, confira as notas:
+Invoke-RestMethod -Method Get -Uri "$base/api/notas?limit=5" -Headers $headers
+
+SQL para o D1 Console (somente consulta; não chama a NFEmail):
+SELECT l.nome AS loja, n.nome_emitente AS empresa, n.numero_nota,
+       n.chave_acesso, n.data_emissao, n.primeiro_vencimento, n.valor_total
+FROM notas_fiscais n
+LEFT JOIN lojas l ON l.id = n.loja_id
+WHERE n.loja_id = 'loja1'
+ORDER BY n.id DESC
+LIMIT 5;
+
+VALIDAÇÃO
+O pacote precisa ser instalado/buildado pelo Wrangler. Este arquivo foi preparado, mas não foi publicado no Cloudflare e não foi testado contra as credenciais reais da NFEmail.

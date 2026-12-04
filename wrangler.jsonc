@@ -1,0 +1,18 @@
+
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "central-notas-camurca",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-03",
+  "compatibility_flags": ["nodejs_compat"],
+  "ai": {
+    "binding": "AI"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB_NOTAS",
+      "database_name": "central-notas-camurca-db",
+      "database_id": "9a2c08b8-3549-44ac-88c5-19331795d827"
+    }
+  ]
+}
