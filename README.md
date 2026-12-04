@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Central de Notas Camurça
 
 Aplicação pessoal para consultar e organizar notas fiscais recebidas pela NFEmail, começando pela Loja 1.
@@ -69,3 +70,6 @@ Não compartilhe valores de tokens, chaves ou credenciais. O arquivo `wrangler.j
 - Não ativar sincronização automática antes da conclusão dos testes manuais.
 - Não gravar dados reais no D1 durante testes que foram definidos como isolados.
 - Revisar alterações e executar `--dry-run` antes de publicar.
+=======
+# central-notas-camurca
+>>>>>>> 84ef8c7c1a8aa54b099fa558262a3af1dbb6cbf3
