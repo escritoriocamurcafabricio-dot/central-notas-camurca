@@ -1,7 +1,7 @@
 import { getDocumentProxy, extractText, inspectPages } from "unpdf";
 
 /**
- * CENTRAL DE NOTAS CAMURÇA — Worker 1.3.0
+ * CENTRAL DE NOTAS CAMURÇA — Worker 1.3.2
  * Loja 1 somente. Consulta uma nota por chamada de teste.
  *
  * Campos de negócio são extraídos do TEXTO DO DANFE (PDF).
@@ -14,7 +14,7 @@ import { getDocumentProxy, extractText, inspectPages } from "unpdf";
  * NFEmail: somente GET; nenhuma emissão, cancelamento ou exclusão.
  */
 
-const VERSION = "1.3.1";
+const VERSION = "1.3.2";
 const NFEMAIL_BASE = "https://api.nfemail.com.br/api/";
 const STORE = {
   id: "loja1",
@@ -478,6 +478,63 @@ export default {
             ? "A conversão funcionou, mas o extrator ainda não identificou todos os sete campos. Nada foi gravado."
             : "Os sete campos foram identificados no teste isolado. Nada foi gravado.",
         }, parsed.missing.length ? 422 : 200);
+      }
+      if (url.pathname === "/api/recuperacao-historica" && request.method === "GET") {
+        // Consulta somente o histórico NFEmail com as duas datas obrigatórias.
+        // Não chama a fila sem filtros, não baixa XML/PDF e não grava no D1.
+        const dataInicial = url.searchParams.get("dataInicial") || "";
+        const dataFinal = url.searchParams.get("dataFinal") || "";
+        const limitRaw = url.searchParams.get("limit") || "30";
+        const isValidDate = (value) => {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+          const parsedDate = new Date(`${value}T00:00:00Z`);
+          return Number.isFinite(parsedDate.getTime()) &&
+            parsedDate.toISOString().slice(0, 10) === value;
+        };
+
+        if (!isValidDate(dataInicial) || !isValidDate(dataFinal)) {
+          return reply({
+            sucesso: false,
+            erro: "Informe dataInicial e dataFinal no formato AAAA-MM-DD.",
+            exemplo: "/api/recuperacao-historica?dataInicial=2026-12-01&dataFinal=2026-12-04&limit=30",
+          }, 400);
+        }
+        if (dataInicial > dataFinal) {
+          return reply({ sucesso: false, erro: "dataInicial não pode ser posterior a dataFinal." }, 400);
+        }
+
+        const limit = Number(limitRaw);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 30) {
+          return reply({ sucesso: false, erro: "O limite deve ser um número inteiro entre 1 e 30." }, 400);
+        }
+
+        // As duas datas são obrigatórias para impedir chamada acidental à fila normal.
+        const history = await nfGet(env, "NFeRecebidas", { dataInicial, dataFinal, limit });
+        const historyText = new TextDecoder().decode(history.bytes);
+        const receivedList = parseReceivedList(historyText, history.contentType);
+
+        return reply({
+          sucesso: true,
+          etapa: "consulta_historica_somente_leitura",
+          versao_worker: VERSION,
+          periodo_consulta_api: { dataInicial, dataFinal },
+          limite_solicitado: limit,
+          total_retornado: receivedList.length,
+          notas: receivedList.map((item) => ({
+            cod_nfemail: item.cod_nfemail,
+            cod_nsu: item.cod_nsu,
+            data_emissao_nfemail: item.dat_emissao,
+            data_autorizacao: item.dat_autorizacao,
+            data_recebimento: item.dat_recebimento,
+            chave_acesso: item.nfe_chave,
+            row_id_nfemail: item.row_id,
+          })),
+          fila_normal_consultada: false,
+          xml_baixado: false,
+          pdf_baixado: false,
+          gravou_no_d1: false,
+          observacao: "Consulta histórica com dataInicial e dataFinal. As datas referem-se à consulta anterior via API, não à emissão da nota. Esta etapa apenas lista os registros retornados; não baixa arquivos nem grava no banco. A API limita cada resposta a até 30 registros.",
+        });
       }
       if (url.pathname === "/api/teste-nfemail" && request.method === "GET") {
         if (url.searchParams.get("limit") && url.searchParams.get("limit") !== "1") {
