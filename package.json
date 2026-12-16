@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "npm run build --prefix web",
+    "build": "npm ci --prefix web && npm run build --prefix web",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev"
   },
