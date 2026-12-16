@@ -65,7 +65,7 @@ test('lista as cinco lojas sem revelar os CNPJs completos', async () => {
 test('health informa as cinco lojas sem expor CNPJs completos', async () => {
   const { response, data } = await call('/api/health', makeEnv());
   assert.equal(response.status, 200);
-  assert.equal(data.versao, '1.7.0');
+  assert.equal(data.versao, '1.7.1');
   assert.equal(data.lojas.length, 5);
   assert.equal(JSON.stringify(data.lojas).includes(cnpjs[0]), false);
 });
@@ -121,4 +121,30 @@ test('não considera uma loja configurada se faltar a API Key', async () => {
 test('exige token administrativo', async () => {
   const { response } = await call('/api/lojas', makeEnv(), { token: false });
   assert.equal(response.status, 401);
+});
+
+
+test('valida token administrativo e informa o mínimo esperado', async () => {
+  const env = makeEnv();
+  const { response, data } = await call('/api/auth/check', env);
+  assert.equal(response.status, 200);
+  assert.equal(data.autenticado, true);
+  assert.equal(data.minimo_caracteres_token, 32);
+  assert.equal(JSON.stringify(data).includes(env.ADMIN_TOKEN), false);
+});
+
+test('rejeita token administrativo incorreto na rota de verificação', async () => {
+  const env = makeEnv();
+  const response = await worker.fetch(new Request('https://local.test/api/auth/check', {
+    headers: { 'X-Admin-Token': 'x'.repeat(40) },
+  }), env);
+  assert.equal(response.status, 401);
+});
+
+test('informa quando o ADMIN_TOKEN do Worker tem menos de 32 caracteres', async () => {
+  const env = makeEnv();
+  env.ADMIN_TOKEN = 'curto';
+  const { response, data } = await call('/api/auth/check', env);
+  assert.equal(response.status, 503);
+  assert.match(data.erro, /32 caracteres/);
 });
