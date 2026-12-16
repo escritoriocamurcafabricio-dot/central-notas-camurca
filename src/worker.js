@@ -1,7 +1,7 @@
 import { getDocumentProxy, extractText, inspectPages } from "unpdf";
 
 /**
- * CENTRAL DE NOTAS CAMURÇA — Worker 1.7.0
+ * CENTRAL DE NOTAS CAMURÇA — Worker 1.7.2
  * Cinco lojas por Secrets; validação cruzada pelo CNPJ do destinatário no DANFE.
  * Persistência de documentos no R2 pelo processamento controlado.
  *
