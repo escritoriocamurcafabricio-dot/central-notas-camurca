@@ -1,7 +1,7 @@
 import { getDocumentProxy, extractText, inspectPages } from "unpdf";
 
 /**
- * CENTRAL DE NOTAS CAMURÇA — Worker 1.7.2
+ * CENTRAL DE NOTAS CAMURÇA — Worker 1.7.3
  * Cinco lojas por Secrets; validação cruzada pelo CNPJ do destinatário no DANFE.
  * Persistência de documentos no R2 pelo processamento controlado.
  *
@@ -369,24 +369,26 @@ function extractDanfeFields(pdfText) {
     /DATA\s+(?:DE|DA)\s+EMISS[ÃA]O[\s:]*([0-9]{2}\/[0-9]{2}\/[0-9]{4})/i,
     /EMISS[ÃA]O[\s:]+([0-9]{2}\/[0-9]{2}\/[0-9]{4})/i,
   ]);
-  // Primeiro vencimento listado na área Fatura/Duplicata/Pagamento.
-  // DANFEs podem abreviar o rótulo como "Venc." (ex.: Apolo e Santa Clara).
-  // Procuramos a data imediatamente associada ao rótulo, não qualquer data
-  // do documento, para evitar confundir emissão/saída com vencimento.
+  // Primeiro vencimento: ler somente o pequeno bloco FATURA/DUPLICATA.
+  // Nunca procurar datas em milhares de caracteres, pois isso alcança validade
+  // de produtos e outras datas sem relação com o pagamento.
   let primeiroVencimento = null;
   const fatIdx = upper.indexOf("FATURA");
-  const fatText = fatIdx >= 0 ? text.slice(fatIdx, fatIdx + 5000) : text;
-  const vencimentoMatches = [...fatText.matchAll(
-    /\bVENC(?:IMENTO)?\s*\.?\s*[:\-]?\s*(\d{2}\/\d{2}\/\d{4})/gi
-  )];
-  if (vencimentoMatches.length) {
-    // A ordem do DANFE é a ordem das parcelas; a primeira data é a primeira parcela.
-    primeiroVencimento = vencimentoMatches[0][1];
-  } else {
-    // Fallback para layouts que escrevem a data junto ao título DUPLICATA.
-    primeiroVencimento = findFirst(fatText, [
-      /DUPLICATA[\s\S]{0,260}?(\d{2}\/\d{2}\/\d{4})/i,
-    ]);
+  if (fatIdx >= 0) {
+    let fatText = text.slice(fatIdx, fatIdx + 700);
+    const fimFatura = fatText.search(/TOTAL\s+DOS\s+PRODUTOS|C[ÁA]LCULO\s+DO\s+IMPOSTO|TRANSPORTADOR|DADOS\s+DOS\s+PRODUTOS/i);
+    if (fimFatura >= 0) fatText = fatText.slice(0, fimFatura);
+    const vencimentoMatch = fatText.match(
+      /\bVENC(?:IMENTO)?\s*\.?\s*[:\-]?\s*(\d{2}\/\d{2}\/\d{4})/i
+    );
+    if (vencimentoMatch?.[1]) {
+      primeiroVencimento = vencimentoMatch[1];
+    } else {
+      const duplicataMatch = fatText.match(
+        /DUPLICATA[\s\S]{0,180}?(\d{2}\/\d{2}\/\d{4})/i
+      );
+      if (duplicataMatch?.[1]) primeiroVencimento = duplicataMatch[1];
+    }
   }
   const valor = findFirst(text, [
     /VALOR TOTAL DA NOTA[\s\S]{0,100}?R?\$?\s*([0-9.]+,[0-9]{2})/i,
