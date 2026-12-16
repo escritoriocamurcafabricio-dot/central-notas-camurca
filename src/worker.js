@@ -1,7 +1,7 @@
 import { getDocumentProxy, extractText, inspectPages } from "unpdf";
 
 /**
- * CENTRAL DE NOTAS CAMURÇA — Worker 1.7.3
+ * CENTRAL DE NOTAS CAMURÇA — Worker 1.7.4
  * Cinco lojas por Secrets; validação cruzada pelo CNPJ do destinatário no DANFE.
  * Persistência de documentos no R2 pelo processamento controlado.
  *
@@ -15,7 +15,7 @@ import { getDocumentProxy, extractText, inspectPages } from "unpdf";
  * NFEmail: somente GET; nenhuma emissão, cancelamento ou exclusão.
  */
 
-const VERSION = "1.7.2";
+const VERSION = "1.7.4";
 const ADMIN_TOKEN_MIN_LENGTH = 32;
 const NFEMAIL_BASE = "https://api.nfemail.com.br/api/";
 const STORE_IDS = ["loja1", "loja2", "loja3", "loja4", "loja5"];
@@ -890,6 +890,158 @@ async function runBatchSync(env, url) {
   };
 }
 
+// Processamento individual por chave: não consulta a fila NFEmail.
+// É insert-only: se a chave já existir no D1, interrompe sem alterar D1/R2.
+async function processIndividualNoteByAccessKey(env, rawKey, storeId) {
+  const db = env.DB_NOTAS;
+  if (!db) throw new Error("Binding DB_NOTAS não encontrado.");
+  const key = digits(rawKey);
+  if (key.length !== 44) throw new Error("Informe uma chave de acesso com exatamente 44 dígitos.");
+  if (!STORE_IDS.includes(storeId)) throw new Error("Informe uma loja específica: loja1 até loja5.");
+
+  const store = await getStore(env, storeId);
+  const alreadyExists = await db.prepare(
+    "SELECT id, loja_id FROM notas_fiscais WHERE chave_acesso = ? LIMIT 1"
+  ).bind(key).first();
+  if (alreadyExists) {
+    return {
+      sucesso: false, http_status: 409, etapa: "duplicidade_bloqueada",
+      chave_acesso: key, registro_existente_id: alreadyExists.id,
+      loja_id_existente: alreadyExists.loja_id,
+      fila_nfemail_consultada: false, gravou_no_d1: false, gravou_no_r2: false,
+      mensagem: "Esta chave já existe no D1. Nenhum arquivo foi baixado ou sobrescrito.",
+    };
+  }
+
+  // Busca somente os dois arquivos da chave informada. Não chama NFeRecebidas.
+  const [pdf, xml] = await Promise.all([
+    nfGet(env, "DANFe", { chave: key }, store),
+    nfGet(env, "ArquivoXML", { chave: key }, store),
+  ]);
+  if (!pdfMagicIsValid(pdf.bytes)) {
+    throw new Error(\`NFEmail não retornou PDF válido (Content-Type: \${pdf.contentType || "não informado"}).\`);
+  }
+  const xmlBytes = new Uint8Array(xml.bytes).slice();
+  const xmlStart = new TextDecoder().decode(xmlBytes.slice(0, 512)).trimStart();
+  if (!xmlBytes.byteLength || !xmlStart.startsWith("<")) {
+    throw new Error("NFEmail não retornou um XML válido. Nenhum dado foi gravado.");
+  }
+  const pdfBytes = new Uint8Array(pdf.bytes).slice();
+
+  let extracted = null;
+  let parsed = null;
+  let metodoLeitura = "unpdf_texto";
+  let erroConversaoIA = null;
+  try {
+    extracted = await extractPdf(pdfBytes.slice());
+    parsed = extractDanfeFields(extracted.text);
+  } catch (error) {
+    erroConversaoIA = String(error?.message || error);
+    extracted = { text: "", pages: null, visibleTextLength: 0 };
+  }
+
+  if ((extracted.visibleTextLength < 20 || parsed?.missing?.length) && env.AI?.toMarkdown) {
+    try {
+      const markdown = await convertPdfWithAI(env, pdfBytes.slice());
+      const aiParsed = extractDanfeFields(markdown);
+      if (!parsed || aiParsed.missing.length < parsed.missing.length) {
+        parsed = aiParsed;
+        extracted.text = markdown;
+        metodoLeitura = "workers_ai_toMarkdown";
+      }
+    } catch (error) {
+      erroConversaoIA = String(error?.message || error);
+    }
+  }
+
+  if (!parsed || parsed.missing.length) {
+    return {
+      sucesso: false, http_status: 422, etapa: "validacao_campos_pdf",
+      versao_worker: VERSION, chave_solicitada: key,
+      campos_faltantes: parsed?.missing || ["texto_pdf"],
+      campos_identificados: parsed?.fields || null,
+      metodo_leitura: metodoLeitura,
+      erro_conversao_ia: erroConversaoIA,
+      fila_nfemail_consultada: false, gravou_no_d1: false, gravou_no_r2: false,
+      mensagem: "A leitura não confirmou todos os campos obrigatórios. Nada foi gravado.",
+    };
+  }
+
+  if (parsed.fields.chave_acesso !== key) {
+    throw new Error("A chave identificada no DANFE não corresponde à chave solicitada. Gravação cancelada.");
+  }
+  const identifiedStore = await validateStoreForFields(env, parsed.fields, store.id);
+
+  // Segunda checagem imediatamente antes da persistência; nunca usar UPSERT aqui.
+  const duplicateBeforeWrite = await db.prepare(
+    "SELECT id, loja_id FROM notas_fiscais WHERE chave_acesso = ? LIMIT 1"
+  ).bind(key).first();
+  if (duplicateBeforeWrite) {
+    return {
+      sucesso: false, http_status: 409, etapa: "duplicidade_bloqueada",
+      chave_acesso: key, registro_existente_id: duplicateBeforeWrite.id,
+      loja_id_existente: duplicateBeforeWrite.loja_id,
+      fila_nfemail_consultada: false, gravou_no_d1: false, gravou_no_r2: false,
+      mensagem: "A nota apareceu no D1 durante a validação. A gravação foi interrompida.",
+    };
+  }
+
+  const storedFiles = await saveInvoiceFilesToR2(env, key, pdfBytes, xmlBytes, store);
+  const dadosOriginais = {
+    fonte_campos: "DANFE_PDF",
+    leitura_pdf: parsed.fields,
+    registro_nfemail: { nfe_chave: key, origem: "processamento_individual_por_chave" },
+    observacao: "PDF usado para os sete campos; XML armazenado separadamente.",
+    loja_identificada_por: "CNPJ_DESTINATARIO_DANFE",
+    loja_id: identifiedStore.id,
+  };
+
+  // INSERT simples (sem ON CONFLICT/UPSERT): uma duplicidade nunca sobrescreve dados.
+  const insertNota = db.prepare(\`
+    INSERT INTO notas_fiscais (
+      loja_id, row_id_nfemail, cod_nfemail, cod_nsu, chave_acesso,
+      cnpj_emitente, nome_emitente, razao_social_emitente, numero_nota,
+      status, valor_total, data_emissao, data_autorizacao, data_recebimento,
+      data_cancelamento, primeiro_vencimento, dados_originais,
+      pdf_r2_key, xml_r2_key, pdf_bytes, xml_bytes, arquivos_salvos_em
+    ) VALUES (?, NULL, NULL, NULL, ?, NULL, ?, ?, ?, NULL, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)
+  \`).bind(
+    identifiedStore.id, key, parsed.fields.empresa, parsed.fields.empresa,
+    parsed.fields.numero_nota, parsed.fields.valor_total, parsed.fields.data_emissao,
+    parsed.fields.primeiro_vencimento, JSON.stringify(dadosOriginais),
+    storedFiles.pdf_r2_key, storedFiles.xml_r2_key,
+    storedFiles.pdf_bytes, storedFiles.xml_bytes, storedFiles.arquivos_salvos_em,
+  );
+  const insertNotification = db.prepare(\`
+    INSERT INTO notificacoes (loja_id, nota_id, tipo, titulo, mensagem)
+    SELECT ?, n.id, 'nova_nota', ?, ? FROM notas_fiscais n
+    WHERE n.loja_id = ? AND n.chave_acesso = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM notificacoes aviso
+        WHERE aviso.loja_id = ? AND aviso.nota_id = n.id AND aviso.tipo = 'nova_nota'
+      )
+  \`).bind(
+    identifiedStore.id,
+    \`Nova nota \${parsed.fields.numero_nota || ""}\`.trim(),
+    \`\${parsed.fields.empresa || "Fornecedor"} — R$ \${Number(parsed.fields.valor_total).toFixed(2)}\`,
+    identifiedStore.id, key, identifiedStore.id,
+  );
+  await db.batch([insertNota, insertNotification]);
+
+  return {
+    sucesso: true, etapa: "nota_individual_gravada",
+    versao_worker: VERSION, loja: identifiedStore.nome, loja_id: identifiedStore.id,
+    chave_acesso: key, campos_extraidos_do_pdf: parsed.fields,
+    metodo_leitura: metodoLeitura, paginas_pdf: extracted.pages,
+    pdf_baixado: true, xml_baixado: true, arquivos_salvos_r2: true,
+    pdf_r2_key: storedFiles.pdf_r2_key, xml_r2_key: storedFiles.xml_r2_key,
+    pdf_bytes_r2: storedFiles.pdf_bytes, xml_bytes_r2: storedFiles.xml_bytes,
+    registro_d1: "inserido",
+    fila_nfemail_consultada: false,
+    observacao: "Processamento individual por chave. A fila normal não foi consultada; a inserção no D1 não usa UPSERT.",
+  };
+}
+
 async function runOneNoteTest(env, storeId = "loja1") {
   // Pré-validações antes da chamada que retira a nota da fila normal da NFEmail.
   if (!env.DB_NOTAS) throw new Error("Binding DB_NOTAS ausente.");
@@ -1130,6 +1282,19 @@ export default {
       if (url.pathname === "/api/teste-r2" && request.method === "GET") {
         const result = await testR2Binding(env);
         return reply(result, result.sucesso ? 200 : 500);
+      }
+      if (url.pathname === "/api/processar-nota-individual" && request.method === "POST") {
+        const contentType = request.headers.get("Content-Type") || "";
+        if (!contentType.toLowerCase().includes("application/json")) {
+          return reply({ sucesso: false, erro: "Envie application/json." }, 415);
+        }
+        const body = await request.json();
+        const result = await processIndividualNoteByAccessKey(
+          env, body?.chave_acesso ?? body?.chave ?? "", body?.loja ?? ""
+        );
+        const status = result.http_status || (result.sucesso ? 200 : 422);
+        delete result.http_status;
+        return reply(result, status);
       }
       if (url.pathname === "/api/teste-arquivos" && request.method === "GET") {
         const key = url.searchParams.get("chave") || "";
