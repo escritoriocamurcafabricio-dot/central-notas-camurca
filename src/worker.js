@@ -919,7 +919,7 @@ async function processIndividualNoteByAccessKey(env, rawKey, storeId) {
     nfGet(env, "ArquivoXML", { chave: key }, store),
   ]);
   if (!pdfMagicIsValid(pdf.bytes)) {
-    throw new Error(\`NFEmail não retornou PDF válido (Content-Type: \${pdf.contentType || "não informado"}).\`);
+    throw new Error(`NFEmail não retornou PDF válido (Content-Type: ${pdf.contentType || "não informado"}).`);
   }
   const xmlBytes = new Uint8Array(xml.bytes).slice();
   const xmlStart = new TextDecoder().decode(xmlBytes.slice(0, 512)).trimStart();
@@ -997,7 +997,7 @@ async function processIndividualNoteByAccessKey(env, rawKey, storeId) {
   };
 
   // INSERT simples (sem ON CONFLICT/UPSERT): uma duplicidade nunca sobrescreve dados.
-  const insertNota = db.prepare(\`
+  const insertNota = db.prepare(`
     INSERT INTO notas_fiscais (
       loja_id, row_id_nfemail, cod_nfemail, cod_nsu, chave_acesso,
       cnpj_emitente, nome_emitente, razao_social_emitente, numero_nota,
@@ -1005,14 +1005,14 @@ async function processIndividualNoteByAccessKey(env, rawKey, storeId) {
       data_cancelamento, primeiro_vencimento, dados_originais,
       pdf_r2_key, xml_r2_key, pdf_bytes, xml_bytes, arquivos_salvos_em
     ) VALUES (?, NULL, NULL, NULL, ?, NULL, ?, ?, ?, NULL, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)
-  \`).bind(
+  `).bind(
     identifiedStore.id, key, parsed.fields.empresa, parsed.fields.empresa,
     parsed.fields.numero_nota, parsed.fields.valor_total, parsed.fields.data_emissao,
     parsed.fields.primeiro_vencimento, JSON.stringify(dadosOriginais),
     storedFiles.pdf_r2_key, storedFiles.xml_r2_key,
     storedFiles.pdf_bytes, storedFiles.xml_bytes, storedFiles.arquivos_salvos_em,
   );
-  const insertNotification = db.prepare(\`
+  const insertNotification = db.prepare(`
     INSERT INTO notificacoes (loja_id, nota_id, tipo, titulo, mensagem)
     SELECT ?, n.id, 'nova_nota', ?, ? FROM notas_fiscais n
     WHERE n.loja_id = ? AND n.chave_acesso = ?
@@ -1020,10 +1020,10 @@ async function processIndividualNoteByAccessKey(env, rawKey, storeId) {
         SELECT 1 FROM notificacoes aviso
         WHERE aviso.loja_id = ? AND aviso.nota_id = n.id AND aviso.tipo = 'nova_nota'
       )
-  \`).bind(
+  `).bind(
     identifiedStore.id,
-    \`Nova nota \${parsed.fields.numero_nota || ""}\`.trim(),
-    \`\${parsed.fields.empresa || "Fornecedor"} — R$ \${Number(parsed.fields.valor_total).toFixed(2)}\`,
+    `Nova nota ${parsed.fields.numero_nota || ""}`.trim(),
+    `${parsed.fields.empresa || "Fornecedor"} — R$ ${Number(parsed.fields.valor_total).toFixed(2)}`,
     identifiedStore.id, key, identifiedStore.id,
   );
   await db.batch([insertNota, insertNotification]);
