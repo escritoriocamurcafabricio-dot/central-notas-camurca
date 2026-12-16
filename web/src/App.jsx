@@ -19,6 +19,10 @@ function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [adminToken, setAdminToken] = useState("");
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
 
   const filtered = useMemo(() => demoInvoices.filter((item) => {
     const matchesStore = storeFilter === "todas" || item.storeId === storeFilter;
@@ -39,6 +43,63 @@ function App() {
   function navigate(label) {
     setPage(label);
     setMobileOpen(false);
+  }
+
+  async function login(event) {
+    event.preventDefault();
+    setAuthError("");
+    if (adminToken.length < 32) {
+      setAuthError("O token precisa ter pelo menos 32 caracteres.");
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      const response = await fetch("/api/auth/check", {
+        method: "GET",
+        headers: { "X-Admin-Token": adminToken },
+        cache: "no-store",
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 401) throw new Error("Token não reconhecido. Confira se digitou exatamente o mesmo valor cadastrado no Cloudflare.");
+      if (response.status === 503) throw new Error(data.erro || "O Worker está sem um ADMIN_TOKEN válido (mínimo de 32 caracteres).");
+      if (!response.ok || data.autenticado !== true) throw new Error(data.erro || "Não foi possível validar o acesso.");
+      setAuthenticated(true);
+      setAuthError("");
+    } catch (error) {
+      setAuthError(error.message || "Falha de conexão com o Worker.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  function logout() {
+    setAuthenticated(false);
+    setAdminToken("");
+    setAuthError("");
+    setUserMenuOpen(false);
+  }
+
+  if (!authenticated) {
+    return (
+      <main className="auth-screen">
+        <form className="auth-card" onSubmit={login}>
+          <div className="auth-brand-mark"><FileText size={24}/></div>
+          <div className="auth-eyebrow">CENTRAL DE NOTAS CAMURÇA</div>
+          <h1>Acesso administrativo</h1>
+          <p>Informe seu token administrativo para validar a conexão segura com o Worker.</p>
+          <label className="auth-label" htmlFor="admin-token">Token administrativo</label>
+          <input id="admin-token" className="auth-input" type="password" autoComplete="current-password"
+            value={adminToken} onChange={(event) => { setAdminToken(event.target.value); setAuthError(""); }}
+            placeholder="Cole seu token do Cloudflare" spellCheck="false" />
+          <div className="auth-counter"><span>{adminToken.length} caracteres digitados</span><strong>Mínimo: 32</strong></div>
+          {authError && <div className="auth-error" role="alert">{authError}</div>}
+          <button className="auth-submit" type="submit" disabled={authBusy || adminToken.length < 32}>
+            {authBusy ? "Validando..." : "Entrar com segurança"}
+          </button>
+          <div className="auth-footnote"><ShieldCheck size={15}/> O token fica somente na memória desta página e não é salvo no navegador.</div>
+        </form>
+      </main>
+    );
   }
 
   return (
@@ -136,8 +197,8 @@ function App() {
                 <div className="topbar-popover user-popover" id="user-menu" role="menu" aria-label="Menu do administrador">
                   <div className="user-popover-heading"><span className="profile-avatar small">A</span><div><strong>Administrador</strong><small>Acesso pessoal</small></div></div>
                   <button type="button" role="menuitem" onClick={() => { navigate("Configurações"); setUserMenuOpen(false); }}><Settings2 size={16}/> Configurações</button>
-                  <button type="button" role="menuitem" onClick={() => setUserMenuOpen(false)}><X size={16}/> Fechar menu</button>
-                  <p>Conta demonstrativa · autenticação ainda não conectada</p>
+                  <button type="button" role="menuitem" onClick={logout}><X size={16}/> Sair com segurança</button>
+                  <p>Acesso validado pelo Worker · dados do painel ainda demonstrativos</p>
                 </div>
               )}
             </div>
