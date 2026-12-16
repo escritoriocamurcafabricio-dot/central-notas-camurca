@@ -15,7 +15,8 @@ import { getDocumentProxy, extractText, inspectPages } from "unpdf";
  * NFEmail: somente GET; nenhuma emissão, cancelamento ou exclusão.
  */
 
-const VERSION = "1.7.0";
+const VERSION = "1.7.1";
+const ADMIN_TOKEN_MIN_LENGTH = 32;
 const NFEMAIL_BASE = "https://api.nfemail.com.br/api/";
 const STORE_IDS = ["loja1", "loja2", "loja3", "loja4", "loja5"];
 
@@ -124,7 +125,7 @@ function decodeEntities(s) {
 }
 function auth(request, env) {
   const expected = String(env.ADMIN_TOKEN || "");
-  if (expected.length < 32) return { ok: false, status: 503, message: "ADMIN_TOKEN ausente ou inválido no Worker." };
+  if (expected.length < ADMIN_TOKEN_MIN_LENGTH) return { ok: false, status: 503, message: `ADMIN_TOKEN ausente ou inválido no Worker. O mínimo é ${ADMIN_TOKEN_MIN_LENGTH} caracteres.` };
   if (request.headers.get("X-Admin-Token") !== expected) return { ok: false, status: 401, message: "Não autorizado." };
   return { ok: true };
 }
@@ -960,14 +961,21 @@ export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
     const url = new URL(request.url);
-    if (url.pathname === "/" && request.method === "GET") {
-      return reply({ app: "Central de Notas Camurça", status: "online", versao: VERSION });
+    if (!url.pathname.startsWith("/api/")) {
+      if (env.ASSETS) return env.ASSETS.fetch(request);
+      if (url.pathname === "/" && request.method === "GET") {
+        return reply({ app: "Central de Notas Camurça", status: "online", versao: VERSION });
+      }
+      return reply({ sucesso: false, erro: "Rota não encontrada." }, 404);
     }
-    if (!url.pathname.startsWith("/api/")) return reply({ sucesso: false, erro: "Rota não encontrada." }, 404);
     const authorization = auth(request, env);
     if (!authorization.ok) return reply({ sucesso: false, erro: authorization.message }, authorization.status);
 
     try {
+      if (url.pathname === "/api/auth/check" && request.method === "GET") {
+        return reply({ sucesso: true, autenticado: true, versao: VERSION, minimo_caracteres_token: ADMIN_TOKEN_MIN_LENGTH,
+          observacao: "Token validado. O valor e o tamanho real do segredo não são retornados." });
+      }
       if (url.pathname === "/api/health" && request.method === "GET") {
         if (!env.DB_NOTAS) throw new Error("Binding DB_NOTAS ausente.");
 
