@@ -15,7 +15,7 @@ import { getDocumentProxy, extractText, inspectPages } from "unpdf";
  * NFEmail: somente GET; nenhuma emissão, cancelamento ou exclusão.
  */
 
-const VERSION = "1.7.1";
+const VERSION = "1.7.2";
 const ADMIN_TOKEN_MIN_LENGTH = 32;
 const NFEMAIL_BASE = "https://api.nfemail.com.br/api/";
 const STORE_IDS = ["loja1", "loja2", "loja3", "loja4", "loja5"];
@@ -298,8 +298,23 @@ function moneyNumber(value) {
   const n = Number(normalized);
   return Number.isFinite(n) ? n : null;
 }
+function limitDanfeToHeader(pdfText) {
+  const source = cleanText(pdfText);
+  // O cabeçalho termina antes da tabela de itens. Não usamos a primeira página
+  // inteira porque alguns DANFEs iniciam a tabela de produtos ainda na página 1.
+  const productSection = /DADOS\s+DOS\s+PRODUTOS\s*\/\s*SERVI[ÇC]OS/i;
+  const marker = productSection.exec(source);
+  if (!marker) {
+    // Falha fechada: sem encontrar o limite, não permitimos que datas/valores
+    // da tabela de produtos contaminem os campos fiscais.
+    return { text: "", found: false };
+  }
+  return { text: source.slice(0, marker.index).trim(), found: true };
+}
+
 function extractDanfeFields(pdfText) {
-  const text = cleanText(pdfText);
+  const bounded = limitDanfeToHeader(pdfText);
+  const text = bounded.text;
   const lines = text.split("\n").map(x => x.trim()).filter(Boolean);
   const upper = text.toLocaleUpperCase("pt-BR");
 
@@ -335,7 +350,7 @@ function extractDanfeFields(pdfText) {
   }
 
   const numero = findFirst(text, [
-    /N[º°o]\s*[:.]?\s*([0-9][0-9.\-/]*)/i,
+    /N[º°o]\s*[:.]*\s*([0-9][0-9.\-/]*)/i,
     /N[ÚU]MERO\s+DA\s+NOTA[\s:]*([0-9][0-9.\-/]*)/i,
   ]);
   const chave = findFirst(text, [
@@ -389,11 +404,17 @@ function extractDanfeFields(pdfText) {
   };
   // Primeiro vencimento é opcional: notas de bonificação ou sem cobrança
   // podem não apresentar duplicata/fatura. Não inventamos datas.
-  const missing = Object.entries(fields)
-    .filter(([k, v]) => k !== "primeiro_vencimento" &&
-      (v === null || v === "" || (k === "chave_acesso" && v.length !== 44)))
-    .map(([k]) => k);
-  return { fields, missing, text_sample: text.slice(0, 2200) };
+  const missing = !bounded.found
+    ? ["area_cabecalho_nao_identificada", "empresa", "numero_nota", "chave_acesso", "cnpj_destinatario", "data_emissao", "valor_total"]
+    : Object.entries(fields)
+      .filter(([k, v]) => k !== "primeiro_vencimento" &&
+        (v === null || v === "" || (k === "chave_acesso" && v.length !== 44)))
+      .map(([k]) => k);
+  return {
+    fields, missing, area_leitura_identificada: bounded.found,
+    limite_leitura: bounded.found ? "antes_dos_dados_dos_produtos" : "nao_identificado",
+    text_sample: text.slice(0, 2200),
+  };
 }
 async function extractPdf(pdfBytes) {
   const bytes = new Uint8Array(pdfBytes);
