@@ -24,3 +24,9 @@ pnpm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+# Backups locais
+*.bak
+*.bak-*backup-producao.sql
+
+backup-producao.sql
+*.bak*

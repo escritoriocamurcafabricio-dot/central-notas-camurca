@@ -5,14 +5,50 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-12-03",
   "compatibility_flags": ["nodejs_compat"],
+
+  "assets": {
+    "directory": "./web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+
   "ai": {
     "binding": "AI"
   },
+
   "d1_databases": [
     {
       "binding": "DB_NOTAS",
       "database_name": "central-notas-camurca-db",
       "database_id": "9a2c08b8-3549-44ac-88c5-19331795d827"
     }
-  ]
+  ],
+
+  "r2_buckets": [
+    {
+      "binding": "R2_NOTAS",
+      "bucket_name": "central-notas-camurca-arquivos"
+    }
+  ],
+
+  "previews": {
+    "ai": {
+      "binding": "AI"
+    },
+
+    "d1_databases": [
+      {
+        "binding": "DB_NOTAS",
+        "database_name": "central-notas-camurca-preview-db",
+        "database_id": "8ca4d944-d5a4-4f62-b5e7-d38ab7aa0633"
+      }
+    ],
+
+    "r2_buckets": [
+      {
+        "binding": "R2_NOTAS",
+        "bucket_name": "central-notas-camurca-preview-arquivos"
+      }
+    ]
+  }
 }

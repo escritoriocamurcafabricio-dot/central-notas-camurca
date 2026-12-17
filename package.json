@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "npm ci --prefix web && npm run build --prefix web",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev"
   },
@@ -12,5 +13,9 @@
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261203.1": true
   }
 }
